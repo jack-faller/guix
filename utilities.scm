@@ -1,21 +1,23 @@
 (define-module (utilities)
   #:use-module (gnu)
-  #:use-module (gnu services)
-  #:use-module (srfi srfi-26)
-  #:use-module (guix packages)
-  #:use-module (guix utils)
-  #:use-module (gnu packages base)
   #:use-module (gnu home services)
-  #:use-module (nongnu packages nvidia)
-  #:use-module (guix gexp)
-  #:use-module (srfi srfi-1)
-  #:use-module (ice-9 ftw)
-  #:use-module (ice-9 receive)
-  #:use-module (ice-9 optargs)
-  #:use-module (ice-9 string-fun)
+  #:use-module (gnu packages base)
+  #:use-module (gnu services)
   #:use-module (gnu services)
   #:use-module (gnu services admin)
-  #:use-module (gnu services shepherd))
+  #:use-module (gnu services shepherd)
+  #:use-module (guix gexp)
+  #:use-module (guix packages)
+  #:use-module (guix profiles)
+  #:use-module (guix records)
+  #:use-module (guix utils)
+  #:use-module (ice-9 ftw)
+  #:use-module (ice-9 optargs)
+  #:use-module (ice-9 receive)
+  #:use-module (ice-9 string-fun)
+  #:use-module (nongnu packages nvidia)
+  #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-26))
 
 ;; make this work with both guix pull and from other commands
 (define*-public config-directory (current-source-directory))
@@ -46,10 +48,10 @@
     (service-extension shepherd-root-service-type
                        (const (list shepherd-service))))
   (define extensions
-    (if log-files
-        (list shepherd-extension
-              (service-extension log-rotation-service-type (const log-files)))
-        (list shepherd-extension)))
+    (cons* shepherd-extension
+           (if log-files
+               (list (service-extension log-rotation-service-type (const log-files)))
+               '())))
   (service (service-type (name name) (extensions extensions) (description "Run a shepherd service and rotate its logs")) #f))
 
 (define*-public (script-with-path packages name file)
@@ -87,17 +89,14 @@
          (invoke "gcc" "-O2" #$file "-o" #$output)))))
 
 (define*-public (specifications->package-list . names)
-  (map (lambda (i)
-	 (cond
-	  ((string? i)
-	   (if (string-contains i ":")
-	       (receive (a b) (specification->package+output i) (list a b))
-	       (specification->package i)))
-	  ((and (list? i) (= (length i) 2) (string? (cadr i)))
-	   (if (string? (car i))
-	       (cons (specification->package (car i)) (cdr i))
-	       i))
-	  ((package? i) i)
-	  (else
-	   (error "Unrecognised package format"))))
-       names))
+  (append!
+   (filter package? names)
+   (map!
+    (lambda (entry)
+      (match-record entry <manifest-entry>
+        (item output)
+        (if (string=? output "out")
+            item
+            (list item output))))
+    (manifest-entries
+     (specifications->manifest (filter (negate package?) names))))))
